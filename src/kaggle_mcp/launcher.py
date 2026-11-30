@@ -298,6 +298,12 @@ def launch_worker(
     kernel_ref = settings.kernel_ref_for_slot(s, mode="live")
     state_ds_ref = settings.state_dataset_ref_for_slot(s)
     comp_list = normalize_str_list(competition)
+    current = load_active_session(s)
+    if current and current.attached:
+        raise RuntimeError(
+            f"Slot '{s}' is attached to your own notebook. Run `kgsh down -s {s}` first "
+            "or boot another slot."
+        )
     api = get_kaggle_api(settings)
 
     session_id = ""
@@ -553,6 +559,22 @@ def shutdown_slot(
 
     s = normalize_slot(slot)
     sess = load_active_session(s)
+    if sess and sess.attached:
+        # Our worker inside the user's notebook: stop it, never touch Kaggle kernels.
+        res: dict[str, Any] = {"slot": s, "attached": True, "stopped": False}
+        try:
+            WorkerClient(settings, slot=s, caller=caller).shutdown()
+            res["stopped"] = True
+        except Exception as exc:
+            res["shutdown_note"] = str(exc)
+        if res["stopped"] or force:
+            clear_active_session(s)
+            res["detached"] = True
+        res["note"] = (
+            "Only the kgsh worker is affected. Stop the session on kaggle.com to save GPU quota; "
+            "use `kgsh pull` before `down` to keep files."
+        )
+        return res
     raw_kref = sess.kernel_ref if (sess and sess.kernel_ref) else settings.kernel_ref_for_slot(s, mode="live")
     base_kref = strip_kernel_version(raw_kref)
     out: dict[str, Any] = {

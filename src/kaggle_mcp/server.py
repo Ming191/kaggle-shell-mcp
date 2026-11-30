@@ -104,6 +104,13 @@ def kaggle_up(
 def _inspect_one_slot(settings: Any, api: Any, slot_name: str) -> dict[str, Any]:
     s = normalize_slot(slot_name)
     active = load_active_session(s)
+    if active and active.attached:
+        info: dict[str, Any] = {"slot": s, "attached": True, "local_session_id": active.session_id}
+        try:
+            info["worker_live"] = WorkerClient(settings, slot=s, caller="mcp").status()
+        except Exception as exc:
+            info["worker_connect_note"] = str(exc)
+        return info
     kref = active.kernel_ref if (active and active.kernel_ref) else settings.kernel_ref_for_slot(s, mode="live")
     ver_ref = f"{kref}/{active.version_number}" if (active and active.version_number) else kref
     kinfo = get_kernel_status(api, ver_ref)
@@ -402,6 +409,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         p_ui = sub.add_parser(ui_alias, help="Open native 60-FPS Rust TUI Cockpit (kgsh-tui)")
         p_ui.add_argument("-s", "--slot", default="1", help="Initial slot to focus (default: 1)")
 
+    p_at = sub.add_parser("attach", help="Use an already-open Kaggle notebook via its Jupyter proxy link")
+    p_at.add_argument("link", help="https://...jupyter-proxy.kaggle.net/.../proxy")
+    p_at.add_argument("-s", "--slot", default="1", help="Slot to register (default: 1)")
+    p_at.add_argument("--force", action="store_true", help="Restart a running worker / replace the slot")
+
     p_sh = sub.add_parser("shell", help="Attach interactive SSH-style bash REPL sharing state with MCP Agent")
     p_sh.add_argument("-s", "--slot", default="1", help="Target worker slot (default: 1)")
     p_sh.add_argument("--session", default="default", help="PTY session name")
@@ -522,6 +534,10 @@ def _run_cli(argv: list[str]) -> None:
             check=False,
         ).returncode
         sys.exit(rc)
+    elif args.cmd == "attach":
+        from .attach import attach_session
+
+        print(_fmt(attach_session(args.link, slot=args.slot, force=args.force)))
     elif args.cmd == "shell":
         from .repl import run_interactive_shell
 

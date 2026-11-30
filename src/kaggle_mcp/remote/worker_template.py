@@ -39,6 +39,8 @@ BOOTSTRAP_CONFIG_B64 = "__BOOTSTRAP_CONFIG_B64__"
 
 CFG = json.loads(base64.b64decode(BOOTSTRAP_CONFIG_B64.encode("ascii")).decode("utf-8"))
 SESSION_ID: str = CFG["session_id"]
+# Attached to a user's notebook: no tunnel, no Kaggle publishing, no installs.
+ATTACHED: bool = bool(CFG.get("attached", False))
 WORKER_TOKEN: str = CFG["worker_token"]
 KAGGLE_USERNAME: str = CFG["kaggle_username"]
 KAGGLE_SECRET: str = CFG["kaggle_secret"]
@@ -866,6 +868,8 @@ def _with_ephemeral_kaggle_auth(fn):
 
 def publish_state(status: str = "running") -> None:
     """Publish current tunnel URL and session heartbeat to private Kaggle Dataset."""
+    if ATTACHED:
+        return
     try:
         ds_dir = TMP_DIR / "state_ds"
         ds_dir.mkdir(parents=True, exist_ok=True)
@@ -1471,7 +1475,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, code: int, data: dict) -> None:
         body = json.dumps(data, separators=(",", ":")).encode("utf-8")
-        use_gzip = len(body) >= 512 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        use_gzip = not ATTACHED and len(body) >= 512 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
         if use_gzip:
             body = gzip.compress(body, compresslevel=4)
         self.send_response(code)
@@ -2142,19 +2146,17 @@ def main() -> None:
     print(f"[worker] booting session={SESSION_ID} on port {RPC_PORT}", flush=True)
 
     # Pre-warm Kaggle SDK upgrade in parallel with cloudflared startup
-    sdk_thread = threading.Thread(target=ensure_kaggle_sdk_for_publish, daemon=True)
-    sdk_thread.start()
-
     httpd = FastHTTPServer(("0.0.0.0", RPC_PORT), WorkerHandler)
     srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     srv_thread.start()
 
-    cf_thread = threading.Thread(target=cloudflared_supervisor, daemon=True)
-    cf_thread.start()
-
-    if TS_AUTHKEY:
-        ts_thread = threading.Thread(target=start_tailscale_if_configured, daemon=True)
-        ts_thread.start()
+    if ATTACHED:
+        print("[worker] attached mode: reachable only through the Jupyter proxy", flush=True)
+    else:
+        threading.Thread(target=ensure_kaggle_sdk_for_publish, daemon=True).start()
+        threading.Thread(target=cloudflared_supervisor, daemon=True).start()
+        if TS_AUTHKEY:
+            threading.Thread(target=start_tailscale_if_configured, daemon=True).start()
 
     drained = False
     last_gpu_sample = 0.0

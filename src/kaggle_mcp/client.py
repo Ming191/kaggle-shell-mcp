@@ -127,6 +127,8 @@ class WorkerClient:
         )
 
     def _refresh_endpoint(self, sess: ActiveSession) -> ActiveSession | None:
+        if sess.attached:
+            return None  # nothing on Kaggle to look up; keep the session
         api = get_kaggle_api(self.settings)
         rstate = fetch_remote_state(api, self.settings, slot=self.slot)
         if rstate and rstate.get("session_id") == sess.session_id and rstate.get("status") == "stopped":
